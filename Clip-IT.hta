@@ -13,7 +13,7 @@
       var fs = new ActiveXObject("Scripting.FileSystemObject");
       var shell = new ActiveXObject("WScript.Shell");
       var APP_NAME = "Clip-IT";
-      var APP_VERSION = "2.0.0";
+      var APP_VERSION = "2.0.1";
       var APP_FOLDER_NAME = "Clip-IT";
       var OPTIONS_FILE_NAME = "options.json";
       var CLIPS_FILE_NAME = "clips.json";
@@ -42,6 +42,7 @@
       var MAX_CHROME_SIZE = 200;
       var MIN_CHROME_OFFSET = -100;
       var MAX_CHROME_OFFSET = 100;
+      var MIN_VISIBLE_WINDOW_PIXELS = 48;
       var appVersion = APP_VERSION;
       var appFolder = shell.ExpandEnvironmentStrings("%APPDATA%") + "\\" + APP_FOLDER_NAME;
       var optionsFilePath = appFolder + "\\" + OPTIONS_FILE_NAME;
@@ -348,11 +349,16 @@
         margin: 0 3px;
       }
 
+      .clipEditorBackButton {
+        float: right;
+        width: 58px;
+        height: 24px;
+        margin: 0 0 0 4px;
+        font-size: 12px;
+      }
+
       .clipDeleteButton {
         display: none;
-        width: 100%;
-        height: 30px;
-        margin: 0 0 4px 0;
       }
  
       #Options {
@@ -368,12 +374,12 @@
         box-sizing: border-box;
       }
 
-      .settingsForm {
+      .optionsForm {
         margin: 0;
         padding: 0;
       }
 
-      .settingsHeader {
+      .optionsHeader {
         clear: both;
         height: 26px;
         line-height: 24px;
@@ -381,27 +387,30 @@
         border-bottom: 1px solid #89959c;
       }
 
-      .settingsTitle {
+      .optionsTitle {
         float: left;
         font-size: 15px;
         font-weight: bold;
         color: inherit;
       }
 
-      .settingsVersion {
-        float: right;
+      .optionsVersion {
+        clear: both;
+        display: block;
+        margin: 0 0 12px 0;
         font-size: 11px;
+        line-height: 14px;
         color: inherit;
       }
 
-      .settingsSection {
+      .optionsSection {
         clear: both;
         margin: 0 0 8px 0;
         padding: 0 0 4px 0;
         border-bottom: 1px solid #98a3a9;
       }
 
-      .settingsSectionTitle {
+      .optionsSectionTitle {
         margin: 0 0 4px 0;
         font-size: 11px;
         line-height: 14px;
@@ -410,13 +419,13 @@
         text-transform: uppercase;
       }
 
-      .settingsRow {
+      .optionsRow {
         clear: both;
         min-height: 30px;
         margin: 0 0 5px 0;
       }
 
-      .settingsLabel {
+      .optionsLabel {
         float: left;
         width: 84px;
         height: 28px;
@@ -425,18 +434,18 @@
         font-weight: bold;
       }
 
-      .settingsControl {
+      .optionsControl {
         min-height: 28px;
         margin-left: 90px;
       }
 
-      .settingsPair .textBox {
+      .optionsPair .textBox {
         width: 58px;
         margin-right: 4px;
         text-align: center;
       }
 
-      .settingsMiniLabel {
+      .optionsMiniLabel {
         display: inline-block;
         width: 12px;
         height: 28px;
@@ -447,11 +456,11 @@
         vertical-align: top;
       }
 
-      .settingsPosition {
+      .optionsPosition {
         width: 126px;
       }
 
-      .settingsCheckRow {
+      .optionsCheckRow {
         clear: both;
         margin: 2px 0 3px 0;
         font-size: 12px;
@@ -459,12 +468,12 @@
         color: inherit;
       }
 
-      .settingsCheckRow input {
+      .optionsCheckRow input {
         vertical-align: middle;
         margin: 0 4px 1px 0;
       }
 
-      .settingsSwatches input[type="color"].textBox {
+      .optionsSwatches input[type="color"].textBox {
         margin-right: 4px;
       }
 
@@ -541,16 +550,17 @@
 
       .themeColorLabel {
         float: left;
-        width: 96px;
+        width: 112px;
         height: 28px;
         line-height: 28px;
         font-size: 12px;
         font-weight: bold;
+        white-space: nowrap;
       }
 
       .themeColorControl {
         min-height: 28px;
-        margin-left: 102px;
+        margin-left: 118px;
       }
 
       .themeColorInput {
@@ -566,17 +576,31 @@
         margin-right: 4px;
       }
 
-      .settingsActions {
+      .optionsDataActions {
         clear: both;
-        height: 32px;
+        height: 30px;
         margin: 8px 0 4px 0;
         text-align: right;
       }
 
-      .settingsButton {
+      .optionsDataButton {
+        width: 84px;
+        height: 26px;
+        margin-left: 4px;
+        font-size: 12px;
+      }
+
+      .optionsButton {
         width: 58px;
         height: 30px;
         margin-left: 4px;
+      }
+
+      .optionsBackButton {
+        float: right;
+        height: 24px;
+        margin: 0 0 0 4px;
+        font-size: 12px;
       }
  
       .formObject {
@@ -914,7 +938,7 @@
         color: inherit;
         font-size: 11px;
         font-weight: normal;
-        margin: 4px 0 12px 0;
+        margin: 4px 0 2px 0;
       }
  
       .Italic {
@@ -1448,6 +1472,29 @@
       return Object.prototype.toString.call(value) == "[object Array]";
     }
 
+    function isObjectValue(value) {
+      return value && typeof value == "object" && !isArray(value);
+    }
+
+    function isIntegerValue(value, minimum) {
+      var text = trimText(asString(value));
+
+      if (!/^-?\d+$/.test(text)) {
+        return false;
+      }
+
+      var parsed = parseInt(text, 10);
+      return typeof minimum == "undefined" || parsed >= minimum;
+    }
+
+    function isBooleanValue(value) {
+      return typeof value == "boolean";
+    }
+
+    function isValidColorSchemaValue(value) {
+      return typeof value != "undefined" && normalizeColor(value, "") != "";
+    }
+
     function nextAvailableId(usedIds) {
       var nextId = 1;
 
@@ -1581,6 +1628,62 @@
       };
     }
 
+    function getAvailableScreenRect() {
+      var left = normalizeInteger(screen.availLeft, 0);
+      var top = normalizeInteger(screen.availTop, 0);
+      var fallbackWidth = normalizeInteger(screen.width, DEFAULT_WINDOW_WIDTH, MIN_WINDOW_SIZE);
+      var fallbackHeight = normalizeInteger(screen.height, DEFAULT_WINDOW_HEIGHT, MIN_WINDOW_SIZE);
+      var width = normalizeInteger(screen.availWidth, fallbackWidth, MIN_WINDOW_SIZE);
+      var height = normalizeInteger(screen.availHeight, fallbackHeight, MIN_WINDOW_SIZE);
+
+      return {
+        left: left,
+        top: top,
+        right: left + width,
+        bottom: top + height
+      };
+    }
+
+    function isWindowPlacementVisible(windowOptions) {
+      var rect = getAvailableScreenRect();
+      var visibleLeft = Math.max(windowOptions.x, rect.left);
+      var visibleTop = Math.max(windowOptions.y, rect.top);
+      var visibleRight = Math.min(windowOptions.x + windowOptions.width, rect.right);
+      var visibleBottom = Math.min(windowOptions.y + windowOptions.height, rect.bottom);
+      var minVisibleWidth = Math.min(MIN_VISIBLE_WINDOW_PIXELS, windowOptions.width);
+      var minVisibleHeight = Math.min(MIN_VISIBLE_WINDOW_PIXELS, windowOptions.height);
+
+      return visibleRight - visibleLeft >= minVisibleWidth &&
+        visibleBottom - visibleTop >= minVisibleHeight;
+    }
+
+    function resetOffscreenWindowPlacement() {
+      if (!appOptions || isWindowPlacementVisible(appOptions.window)) {
+        return false;
+      }
+
+      var defaults = getDefaultOptions();
+      appOptions = normalizeOptions({
+        window: {
+          width: appOptions.window.width,
+          height: appOptions.window.height,
+          x: defaults.window.x,
+          y: defaults.window.y,
+          saveOnClose: appOptions.window.saveOnClose
+        },
+        theme: appOptions.theme,
+        customThemes: appOptions.customThemes,
+        customClipStyles: appOptions.customClipStyles
+      });
+
+      try {
+        writeJsonFileSilently(optionsFilePath, appOptions);
+      } catch (error) {
+      }
+
+      return true;
+    }
+
     function updateWindowChromeMetrics(expectedWindow) {
       if (!expectedWindow || !document.body) {
         return;
@@ -1664,6 +1767,7 @@
     function loadOptions() {
       appOptions = readJsonFile(optionsFilePath, getDefaultOptions, normalizeOptions, "options.json");
       saveOnClose = appOptions.window.saveOnClose;
+      resetOffscreenWindowPlacement();
 
       applyOptionsToForm();
       applyTheme();
@@ -1678,7 +1782,7 @@
     function applyOptionsToForm() {
       var options = appOptions || getDefaultOptions();
 
-      setElementText(document.getElementById("optionVersion"), options.appVersion);
+      setElementText(document.getElementById("optionVersion"), APP_NAME + " " + APP_VERSION);
       document.getElementById("optionWidth").value = options.window.width;
       document.getElementById("optionHeight").value = options.window.height;
       document.getElementById("optionPosition").value = options.window.x + "," + options.window.y;
@@ -1717,12 +1821,7 @@
         appOptions = getDefaultOptions();
       }
 
-      appOptions.theme = getThemeFromForm();
-      setThemeFormValues(appOptions.theme);
-      renderThemeButtons();
-      applyTheme();
-
-      return false;
+      return saveOptions();
     }
 
     function renderThemeButtons() {
@@ -1965,22 +2064,8 @@
     }
 
     function applyThemePreset(theme) {
-      var baseOptions = appOptions || getDefaultOptions();
-      var nextOptions = normalizeOptions({
-        window: baseOptions.window,
-        theme: theme,
-        customThemes: baseOptions.customThemes,
-        customClipStyles: baseOptions.customClipStyles
-      });
-
-      writeJsonFile(optionsFilePath, nextOptions);
-      appOptions = nextOptions;
-      saveOnClose = appOptions.window.saveOnClose;
-      setThemeFormValues(appOptions.theme);
-      renderThemeButtons();
-      applyTheme();
-
-      return false;
+      setThemeFormValues(theme);
+      return saveOptions();
     }
 
     function saveCurrentThemePreset() {
@@ -2963,7 +3048,7 @@
           setElementText(editorTitle, isGroupItem(clip) ? "Edit Group" : "Edit Clip");
         }
 
-        document.getElementById("clipDelete").style.display = "block";
+        document.getElementById("clipDelete").style.display = "inline-block";
         document.getElementById("clipAdd").value = "Save";
         document.getElementById("clipItemType").value = clip.itemType;
         populateClipGroupOptions(isClipItem(clip) ? clip.groupId : 0, clip.id);
@@ -3446,6 +3531,265 @@
       return -1;
     }
 
+    function openDataFolder() {
+      try {
+        ensureStorage();
+        shell.Run("explorer.exe \"" + appFolder + "\"", 1, false);
+      } catch (error) {
+        alert(APP_NAME + " could not open the data folder.\r\n\r\n" + getErrorMessage(error));
+      }
+
+      return false;
+    }
+
+    function importDataFile() {
+      var input = document.getElementById("optionImportFile");
+
+      if (!input) {
+        alert(APP_NAME + " could not find the import file picker.");
+        return false;
+      }
+
+      try {
+        input.value = "";
+      } catch (error) {
+      }
+
+      try {
+        input.click();
+      } catch (error) {
+        alert(APP_NAME + " could not open the import picker.\r\n\r\n" + getErrorMessage(error));
+      }
+
+      return false;
+    }
+
+    function importSelectedDataFile() {
+      var input = document.getElementById("optionImportFile");
+      var filePath = input ? trimText(input.value) : "";
+
+      return importDataFilePath(filePath);
+    }
+
+    function importDataFilePath(filePath) {
+      filePath = trimText(filePath);
+
+      if (filePath == "") {
+        return false;
+      }
+
+      if (!fs.FileExists(filePath)) {
+        alert(APP_NAME + " can only import a JSON file.");
+        return false;
+      }
+
+      var data;
+
+      try {
+        assertJsonSupport();
+        data = JSON.parse(stripBom(readUtf8File(filePath)));
+      } catch (error) {
+        alert(APP_NAME + " could not read " + getFileLabel(filePath) + " as JSON.\r\n\r\n" + getErrorMessage(error));
+        return false;
+      }
+
+      if (isClipsImportData(data)) {
+        return importClipsData(data);
+      }
+
+      if (isOptionsImportData(data)) {
+        return importOptionsData(data);
+      }
+
+      alert(APP_NAME + " could not import " + getFileLabel(filePath) + ". Select a Clip-IT clips.json or options.json file.");
+      return false;
+    }
+
+    function isOptionsImportData(data) {
+      return isObjectValue(data) &&
+        data.schemaVersion == 1 &&
+        isValidOptionsWindowSchema(data.window) &&
+        isValidThemeSchema(data.theme) &&
+        isArray(data.customThemes) &&
+        isArray(data.customClipStyles) &&
+        isValidCustomThemesSchema(data.customThemes) &&
+        isValidCustomClipStylesSchema(data.customClipStyles);
+    }
+
+    function isValidOptionsWindowSchema(windowData) {
+      return isObjectValue(windowData) &&
+        isIntegerValue(windowData.width, MIN_WINDOW_SIZE) &&
+        isIntegerValue(windowData.height, MIN_WINDOW_SIZE) &&
+        isIntegerValue(windowData.x) &&
+        isIntegerValue(windowData.y) &&
+        isBooleanValue(windowData.saveOnClose);
+    }
+
+    function isValidThemeSchema(theme) {
+      return isObjectValue(theme) &&
+        isValidColorSchemaValue(theme.textColor) &&
+        isValidColorSchemaValue(theme.backgroundColor1) &&
+        isValidColorSchemaValue(theme.backgroundColor2) &&
+        isValidColorSchemaValue(theme.textboxTextColor) &&
+        isValidColorSchemaValue(theme.textboxBackgroundColor) &&
+        isValidColorSchemaValue(theme.textboxHoverColor);
+    }
+
+    function isValidCustomThemesSchema(customThemes) {
+      for (var i = 0; i < customThemes.length; i++) {
+        if (!isObjectValue(customThemes[i]) || typeof customThemes[i].name == "undefined" || !isValidThemeSchema(customThemes[i].theme)) {
+          return false;
+        }
+      }
+
+      return true;
+    }
+
+    function isValidCustomClipStylesSchema(customClipStyles) {
+      for (var i = 0; i < customClipStyles.length; i++) {
+        if (!isObjectValue(customClipStyles[i]) ||
+            typeof customClipStyles[i].name == "undefined" ||
+            !isObjectValue(customClipStyles[i].style) ||
+            !isValidColorSchemaValue(customClipStyles[i].style.textColor) ||
+            !isValidColorSchemaValue(customClipStyles[i].style.backgroundColor)) {
+          return false;
+        }
+      }
+
+      return true;
+    }
+
+    function isClipsImportData(data) {
+      if (!isObjectValue(data) || data.schemaVersion != 1 || !isArray(data.clips)) {
+        return false;
+      }
+
+      for (var i = 0; i < data.clips.length; i++) {
+        if (!isValidClipSchema(data.clips[i])) {
+          return false;
+        }
+      }
+
+      return true;
+    }
+
+    function isValidClipSchema(clip) {
+      if (!isObjectValue(clip)) {
+        return false;
+      }
+
+      var itemType = asString(clip.itemType);
+
+      if (itemType != ITEM_TYPE_CLIP && itemType != ITEM_TYPE_GROUP) {
+        return false;
+      }
+
+      if (!isIntegerValue(clip.id, 1) ||
+          typeof clip.title == "undefined" ||
+          !isValidColorSchemaValue(clip.textColor) ||
+          !isValidColorSchemaValue(clip.backgroundColor) ||
+          !isBooleanValue(clip.bold) ||
+          !isBooleanValue(clip.italic)) {
+        return false;
+      }
+
+      if (itemType == ITEM_TYPE_GROUP) {
+        return isBooleanValue(clip.expanded);
+      }
+
+      return isIntegerValue(clip.groupId, 0) && typeof clip.clipboardText != "undefined";
+    }
+
+    function importOptionsData(data) {
+      var importedOptions = normalizeOptions(data);
+      var baseOptions = appOptions || getDefaultOptions();
+      var customThemes = baseOptions.customThemes ? baseOptions.customThemes.slice(0) : [];
+      var customClipStyles = baseOptions.customClipStyles ? baseOptions.customClipStyles.slice(0) : [];
+      var themeCount = appendLimitedItems(customThemes, importedOptions.customThemes, MAX_CUSTOM_THEMES);
+      var clipStyleCount = appendLimitedItems(customClipStyles, importedOptions.customClipStyles, MAX_CUSTOM_CLIP_STYLES);
+
+      if (themeCount === 0 && clipStyleCount === 0) {
+        alert(APP_NAME + " found no custom options to import.");
+        return false;
+      }
+
+      var nextOptions = normalizeOptions({
+        window: baseOptions.window,
+        theme: baseOptions.theme,
+        customThemes: customThemes,
+        customClipStyles: customClipStyles
+      });
+
+      try {
+        writeJsonFile(optionsFilePath, nextOptions);
+      } catch (error) {
+        return false;
+      }
+
+      appOptions = nextOptions;
+      saveOnClose = appOptions.window.saveOnClose;
+      applyOptionsToForm();
+      applyTheme();
+      alert(APP_NAME + " imported " + themeCount + " custom theme(s) and " + clipStyleCount + " clip style(s).");
+
+      return false;
+    }
+
+    function appendLimitedItems(target, source, maxItems) {
+      var appended = 0;
+
+      for (var i = 0; i < source.length && target.length < maxItems; i++) {
+        target.push(source[i]);
+        appended++;
+      }
+
+      return appended;
+    }
+
+    function importClipsData(data) {
+      var importedFile = normalizeClipsFile(data);
+
+      if (importedFile.clips.length === 0) {
+        alert(APP_NAME + " found no clips to import.");
+        return false;
+      }
+
+      var idMap = {};
+      var importedClips = [];
+      var nextId = getNextClipId();
+
+      for (var i = 0; i < importedFile.clips.length; i++) {
+        var clone = cloneClipItem(importedFile.clips[i]);
+        idMap[clone.id] = nextId;
+        clone.id = nextId;
+        nextId++;
+        importedClips.push(clone);
+      }
+
+      for (var j = 0; j < importedClips.length; j++) {
+        if (isClipItem(importedClips[j])) {
+          importedClips[j].groupId = idMap[importedClips[j].groupId] || 0;
+        }
+      }
+
+      var candidateClips = clipArray.slice(0);
+
+      for (var k = 0; k < importedClips.length; k++) {
+        candidateClips.push(importedClips[k]);
+      }
+
+      try {
+        saveClips(candidateClips);
+      } catch (error) {
+        return false;
+      }
+
+      renderClips();
+      alert(APP_NAME + " imported " + importedClips.length + " clip item(s).");
+
+      return false;
+    }
+
     function editOptions() {
       document.getElementById("Clipbox").style.display = "none";
       document.getElementById("Header").style.display = "none";
@@ -3484,6 +3828,14 @@
       applyOptionsToForm();
       applyTheme();
       applyWindowPlacement(appOptions.window);
+
+      return false;
+    }
+
+    function closeOptions() {
+      saveOptions();
+      showClipList();
+      renderClips();
 
       return false;
     }
@@ -3554,43 +3906,44 @@
  
         <DIV ID="Options">
  
-          <form class="settingsForm" action="#" onsubmit="return saveOptions()">
-            <div class="settingsHeader">
-              <span class="settingsTitle">Options</span>
-              <span id="optionVersion" class="settingsVersion">v2.0.0</span>
+          <form class="optionsForm" action="#" onsubmit="return saveOptions()">
+            <div class="optionsHeader">
+              <span class="optionsTitle">Options</span>
+              <button type="button" id="optionCancel" class="button optionsButton optionsBackButton"
+                onclick="return closeOptions()">Back</button>
             </div>
 
-            <div class="settingsSection">
-              <div class="settingsSectionTitle">Window</div>
+            <div class="optionsSection">
+              <div class="optionsSectionTitle">Window</div>
 
-              <div class="settingsRow">
-                <label class="settingsLabel" for="optionWidth">Size</label>
-                <div class="settingsControl settingsPair">
-                  <span class="settingsMiniLabel">W</span>
+              <div class="optionsRow">
+                <label class="optionsLabel" for="optionWidth">Size</label>
+                <div class="optionsControl optionsPair">
+                  <span class="optionsMiniLabel">W</span>
                   <input type="text" class="textBox" id="optionWidth" name="optionWidth" title="Width"
-                    onclick="this.select()" size="5" value="300">
-                  <span class="settingsMiniLabel">H</span>
+                    onclick="this.select()" onchange="return saveOptions()" size="5" value="300">
+                  <span class="optionsMiniLabel">H</span>
                   <input type="text" class="textBox" id="optionHeight" name="optionHeight" title="Height"
-                    onclick="this.select()" size="5" value="500">
+                    onclick="this.select()" onchange="return saveOptions()" size="5" value="500">
                 </div>
               </div>
 
-              <div class="settingsRow">
-                <label class="settingsLabel" for="optionPosition">Position</label>
-                <div class="settingsControl">
-                  <input type="text" class="textBox settingsPosition" id="optionPosition" name="optionPosition"
-                    title="Position" onclick="this.select()" size="10">
+              <div class="optionsRow">
+                <label class="optionsLabel" for="optionPosition">Position</label>
+                <div class="optionsControl">
+                  <input type="text" class="textBox optionsPosition" id="optionPosition" name="optionPosition"
+                    title="Position" onclick="this.select()" onchange="return saveOptions()" size="10">
                 </div>
               </div>
 
-              <div class="settingsCheckRow">
-                <input type="checkbox" id="optionSaveSize" name="optionSaveSize" checked>
+              <div class="optionsCheckRow">
+                <input type="checkbox" id="optionSaveSize" name="optionSaveSize" checked onclick="saveOptions()">
                 <label for="optionSaveSize">Save size and location on close</label>
               </div>
             </div>
 
-            <div class="settingsSection">
-              <div class="settingsSectionTitle">Theme</div>
+            <div class="optionsSection">
+              <div class="optionsSectionTitle">Theme</div>
 
               <div id="themePresetList" class="themePresetList"></div>
 
@@ -3652,13 +4005,17 @@
               </div>
             </div>
 
-            <div class="settingsActions">
-              <input type="submit" class="button settingsButton" id="optionSave" value="Save">
-              <button type="button" id="optionCancel" class="button settingsButton"
-                onclick="showClipList(); renderClips();">Back</button>
+            <div class="optionsDataActions">
+              <input type="button" class="button optionsDataButton" id="optionDataFolder" value="Data Folder"
+                title="Data Folder" onclick="return openDataFolder()">
+              <input type="button" class="button optionsDataButton" id="optionImport" value="Import"
+                title="Import clips or options JSON" onclick="return importDataFile()">
+              <input type="file" id="optionImportFile" accept=".json,application/json" style="display: none;"
+                onchange="return importSelectedDataFile()">
             </div>
 
-            <h6>Designed to be functionally adequate by: Hezekiah</h6>
+            <span id="optionVersion" class="optionsVersion"></span>
+            <h6>Designed to be functionally adequate by: Bob</h6>
  
           </form>
  
@@ -3669,6 +4026,8 @@
           <form class="clipEditorForm" action="#" onsubmit="return saveClip()" onkeydown="return handleClipEditorKeyDown()">
             <div class="clipEditorHeader">
               <span id="clipEditorTitle" class="clipEditorTitle">New Clip</span>
+              <button type="button" id="clipCancel" class="button clipEditorButton clipEditorBackButton"
+                onclick="showClipList(); renderClips();">Back</button>
             </div>
  
             <input type="text" id="clipID" style="display: none;" value="">
@@ -3753,12 +4112,9 @@
 
             <div class="clipEditorActions">
               <input type="submit" class="button clipEditorButton" id="clipAdd" value="Add">
-              <button type="button" id="clipCancel" class="button clipEditorButton"
-                onclick="showClipList(); renderClips();">Back</button>
+              <button type="button" id="clipDelete" class="button clipEditorButton clipDeleteButton"
+                onclick="return deleteClip()">Delete</button>
             </div>
-
-            <button type="button" id="clipDelete" class="button clipDeleteButton"
-              onclick="return deleteClip()">Delete</button>
           </form>
         </DIV>
       </DIV>

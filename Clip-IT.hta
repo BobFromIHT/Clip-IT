@@ -25,10 +25,10 @@
       var MAX_CUSTOM_CLIP_STYLES = 24;
       var MAX_CUSTOM_CLIP_STYLE_NAME_LENGTH = 28;
       var WINDOW_STATE_TRACKING_INTERVAL_MS = 1000;
-      var WHEEL_LOCK_TIMEOUT_MS = 900;
       var CLIP_STATE_SAVE_DELAY_MS = 400;
+      var COPY_FEEDBACK_TIMEOUT_MS = 500;
       var HIDDEN_SCROLL_RIGHT_OFFSET = "-16px";
-      var CLIP_DEFAULT_TEXT_COLOR = "#ff0000";
+      var CLIP_DEFAULT_TEXT_COLOR = "#ffffff";
       var CLIP_DEFAULT_BACKGROUND_COLOR = "#000000";
       var CSS_COLOR_NAME_LIST = "|aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|darkblue|darkcyan|darkgoldenrod|darkgray|darkgreen|darkgrey|darkkhaki|darkmagenta|darkolivegreen|darkorange|darkorchid|darkred|darksalmon|darkseagreen|darkslateblue|darkslategray|darkslategrey|darkturquoise|darkviolet|deeppink|deepskyblue|dimgray|dimgrey|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gray|green|greenyellow|grey|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|lightblue|lightcoral|lightcyan|lightgoldenrodyellow|lightgray|lightgreen|lightgrey|lightpink|lightsalmon|lightseagreen|lightskyblue|lightslategray|lightslategrey|lightsteelblue|lightyellow|lime|limegreen|linen|magenta|maroon|mediumaquamarine|mediumblue|mediumorchid|mediumpurple|mediumseagreen|mediumslateblue|mediumspringgreen|mediumturquoise|mediumvioletred|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|palegoldenrod|palegreen|paleturquoise|palevioletred|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategray|slategrey|snow|springgreen|steelblue|tan|teal|thistle|tomato|transparent|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen|";
       var SEARCH_HINT_TEXT = "Search...";
@@ -47,7 +47,6 @@
       var appOptions = null;
       var saveOnClose = true;
       var activeWheelClipId = null;
-      var activeWheelClipTimer = null;
       var pendingClipsFile = null;
       var pendingClipsSaveTimer = null;
       var lastSearchInputValue = null;
@@ -74,6 +73,11 @@
         startWindowStateTracking();
         document.onkeyup = function () {
           if (window.event && window.event.keyCode == SHIFT_KEY_CODE) {
+            clearWheelClipLock();
+          }
+        };
+        document.onmousedown = function () {
+          if (isPrimaryMouseButton(window.event)) {
             clearWheelClipLock();
           }
         };
@@ -561,12 +565,13 @@
         height: 30px;
         margin: 8px 0 4px 0;
         text-align: right;
+        white-space: nowrap;
       }
 
       .optionsDataButton {
-        width: 84px;
+        width: 76px;
         height: 26px;
-        margin-left: 4px;
+        margin-left: 3px;
         font-size: 12px;
       }
 
@@ -770,6 +775,10 @@
         outline: 1px dashed #ffd400;
       }
 
+      .clipCopyFeedback {
+        outline: 2px solid #ffd400;
+      }
+
       .clipUngroupDropZone {
         display: none;
         width: auto;
@@ -966,7 +975,8 @@
           textboxHoverColor: "#8b0000"
         },
         customThemes: [],
-        customClipStyles: []
+        customClipStyles: [],
+        lastExportFolder: ""
       };
     }
 
@@ -1295,8 +1305,21 @@
         },
         theme: normalizeTheme(themeData, defaults.theme),
         customThemes: normalizeCustomThemes(data.customThemes),
-        customClipStyles: normalizeCustomClipStyles(data.customClipStyles)
+        customClipStyles: normalizeCustomClipStyles(data.customClipStyles),
+        lastExportFolder: normalizeLastExportFolder(data, defaults)
       };
+    }
+
+    function normalizeLastExportFolder(data, defaults) {
+      if (typeof data.lastExportFolder != "undefined") {
+        return trimText(asString(data.lastExportFolder));
+      }
+
+      if (appOptions && typeof appOptions.lastExportFolder != "undefined") {
+        return appOptions.lastExportFolder;
+      }
+
+      return defaults.lastExportFolder;
     }
 
     function normalizeTheme(theme, fallbackTheme) {
@@ -2544,7 +2567,7 @@
           clipBox.appendChild(createClipDragHandle(clip.id));
         }
 
-        appendClipTitleText(clipBox, clip.title);
+        var titleElement = appendClipTitleText(clipBox, clip.title);
 
         clipBox.onclick = function () {
           if (suppressNextClipClick) {
@@ -2552,7 +2575,10 @@
             return false;
           }
 
-          copyToClipboard(clipboardText);
+          if (copyToClipboard(clipboardText)) {
+            showCopySuccessFeedback(clipBox, titleElement, clip.title);
+          }
+
           return false;
         };
 
@@ -2578,6 +2604,7 @@
       titleText.className = "clipTitleText";
       setElementText(titleText, title);
       parent.appendChild(titleText);
+      return titleText;
     }
 
     function appendGroupChrome(parent, group, childCount) {
@@ -2602,6 +2629,10 @@
       setElementText(handle, "::");
 
       handle.onmousedown = function () {
+        if (!isPrimaryMouseButton(window.event)) {
+          return true;
+        }
+
         return beginManualClipDrag(clipId);
       };
 
@@ -2615,6 +2646,48 @@
       };
 
       return handle;
+    }
+
+    function isPrimaryMouseButton(event) {
+      if (!event) {
+        return true;
+      }
+
+      if (typeof event.which != "undefined" && event.which !== 0) {
+        return event.which == 1;
+      }
+
+      if (typeof event.button != "undefined") {
+        return event.button === 0 || event.button == 1;
+      }
+
+      return true;
+    }
+
+    function showCopySuccessFeedback(clipElement, titleElement, originalTitle) {
+      if (!clipElement || !titleElement) {
+        return;
+      }
+
+      if (clipElement.copyFeedbackTimer) {
+        window.clearTimeout(clipElement.copyFeedbackTimer);
+      }
+
+      clipElement.copyFeedbackToken = (clipElement.copyFeedbackToken || 0) + 1;
+      var token = clipElement.copyFeedbackToken;
+
+      addClass(clipElement, "clipCopyFeedback");
+      setElementText(titleElement, "Copied");
+
+      clipElement.copyFeedbackTimer = window.setTimeout(function () {
+        if (clipElement.copyFeedbackToken != token) {
+          return;
+        }
+
+        removeClass(clipElement, "clipCopyFeedback");
+        setElementText(titleElement, originalTitle);
+        clipElement.copyFeedbackTimer = null;
+      }, COPY_FEEDBACK_TIMEOUT_MS);
     }
 
     function renderClips(filterText) {
@@ -2862,6 +2935,11 @@
 
     function beginManualClipDrag(clipId) {
       var event = window.event;
+
+      if (!isPrimaryMouseButton(event)) {
+        return true;
+      }
+
       activeDragClipId = clipId;
       suppressNextClipClick = true;
       activeDropTargetElement = null;
@@ -3374,27 +3452,13 @@
         moveClipEntry(entry, 1, true);
       }
  
-      refreshWheelClipLock();
       event.cancelBubble = true;
       event.returnValue = false;
       return false;
     }
 
-    function refreshWheelClipLock() {
-      if (activeWheelClipTimer) {
-        window.clearTimeout(activeWheelClipTimer);
-      }
-
-      activeWheelClipTimer = window.setTimeout(clearWheelClipLock, WHEEL_LOCK_TIMEOUT_MS);
-    }
-
     function clearWheelClipLock() {
       activeWheelClipId = null;
-
-      if (activeWheelClipTimer) {
-        window.clearTimeout(activeWheelClipTimer);
-        activeWheelClipTimer = null;
-      }
     }
 
     function findClipEntryById(clipId) {
@@ -3597,6 +3661,203 @@
       return false;
     }
 
+    function exportAllData() {
+      var exportPath = chooseExportFilePath();
+
+      if (exportPath == "") {
+        return false;
+      }
+
+      try {
+        writeJsonFile(exportPath, makeExportData());
+        rememberLastExportFolder(exportPath);
+      } catch (error) {
+        return false;
+      }
+
+      return false;
+    }
+
+    function chooseExportFilePath() {
+      var resultPath = makeTempFilePath(appFolder + "\\export-path.txt");
+      var exportPath = "";
+
+      try {
+        ensureStorage();
+        deleteFileIfExists(resultPath);
+
+        var command = buildExportSaveDialogCommand(resultPath, getExportInitialFolder());
+        var exitCode = shell.Run(command, 0, true);
+
+        if (exitCode !== 0) {
+          throw new Error("The save dialog closed with error code " + exitCode + ".");
+        }
+
+        if (fs.FileExists(resultPath)) {
+          exportPath = normalizeExportFilePath(stripBom(readUtf8File(resultPath)));
+        }
+      } catch (error) {
+        alert(APP_NAME + " could not open the export save dialog.\r\n\r\n" + getErrorMessage(error));
+      } finally {
+        deleteFileIfExists(resultPath);
+      }
+
+      return exportPath;
+    }
+
+    function buildExportSaveDialogCommand(resultPath, initialFolder) {
+      var script =
+        "Add-Type -AssemblyName System.Windows.Forms; " +
+        "$dialog = New-Object System.Windows.Forms.SaveFileDialog; " +
+        "$dialog.Title = " + quotePowerShellString("Export " + APP_NAME + " Data") + "; " +
+        "$dialog.InitialDirectory = " + quotePowerShellString(initialFolder) + "; " +
+        "$dialog.FileName = " + quotePowerShellString(getDefaultExportFileName()) + "; " +
+        "$dialog.Filter = " + quotePowerShellString("JSON files (*.json)|*.json|All files (*.*)|*.*") + "; " +
+        "$dialog.DefaultExt = " + quotePowerShellString("json") + "; " +
+        "$dialog.AddExtension = $true; " +
+        "$dialog.OverwritePrompt = $true; " +
+        "if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { " +
+        "[System.IO.File]::WriteAllText(" + quotePowerShellString(resultPath) + ", $dialog.FileName, [System.Text.Encoding]::UTF8) " +
+        "}";
+
+      return "powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -Command " + quoteCommandArgument(script);
+    }
+
+    function quotePowerShellString(value) {
+      return "'" + asString(value).replace(/'/g, "''") + "'";
+    }
+
+    function quoteCommandArgument(value) {
+      return "\"" + asString(value).replace(/"/g, "\\\"") + "\"";
+    }
+
+    function getDefaultExportFileName() {
+      return APP_FOLDER_NAME + "-export-" + safeTimestamp() + ".json";
+    }
+
+    function getExportInitialFolder() {
+      if (appOptions && appOptions.lastExportFolder && fs.FolderExists(appOptions.lastExportFolder)) {
+        return appOptions.lastExportFolder;
+      }
+
+      var applicationFolder = getApplicationFolderPath();
+
+      if (applicationFolder != "" && fs.FolderExists(applicationFolder)) {
+        return applicationFolder;
+      }
+
+      return appFolder;
+    }
+
+    function getApplicationFolderPath() {
+      try {
+        var path = window.location ? asString(window.location.pathname) : "";
+        var host = window.location ? asString(window.location.hostname) : "";
+
+        if (path == "") {
+          return "";
+        }
+
+        path = decodeUrlPath(path).replace(/\//g, "\\");
+
+        if (host != "") {
+          path = "\\\\" + host + path;
+        } else if (path.charAt(0) == "\\" && path.charAt(2) == ":") {
+          path = path.substring(1);
+        }
+
+        return fs.GetParentFolderName(path);
+      } catch (error) {
+        return "";
+      }
+    }
+
+    function decodeUrlPath(path) {
+      try {
+        return decodeURIComponent(path);
+      } catch (error) {
+        return unescape(path);
+      }
+    }
+
+    function rememberLastExportFolder(exportPath) {
+      try {
+        var folderPath = fs.GetParentFolderName(exportPath);
+
+        if (folderPath == "") {
+          return;
+        }
+
+        var baseOptions = appOptions || getDefaultOptions();
+        var nextOptions = normalizeOptions({
+          window: baseOptions.window,
+          theme: baseOptions.theme,
+          customThemes: baseOptions.customThemes,
+          customClipStyles: baseOptions.customClipStyles,
+          lastExportFolder: folderPath
+        });
+
+        writeJsonFileSilently(optionsFilePath, nextOptions);
+        setAppOptions(nextOptions);
+      } catch (error) {
+      }
+    }
+
+    function normalizeExportFilePath(filePath) {
+      filePath = trimText(filePath);
+
+      if (filePath.length >= 2 &&
+          filePath.charAt(0) == "\"" &&
+          filePath.charAt(filePath.length - 1) == "\"") {
+        filePath = trimText(filePath.substring(1, filePath.length - 1));
+      }
+
+      if (filePath == "") {
+        return "";
+      }
+
+      if (filePath.toLowerCase().substring(filePath.length - 5) != ".json") {
+        filePath += ".json";
+      }
+
+      return filePath;
+    }
+
+    function makeExportData() {
+      var options = appOptions || getDefaultOptions();
+      var windowState = captureCurrentWindowState() || options.window;
+      var defaultOptions = getDefaultOptions();
+      var clipsFile = makeClipsFile(clipArray);
+      var exportData = {
+        schemaVersion: 1,
+        exportType: APP_NAME,
+        appVersion: APP_VERSION,
+        window: {
+          width: windowState.width,
+          height: windowState.height,
+          saveOnClose: options.window.saveOnClose
+        }
+      };
+
+      if (clipsFile.clips.length > 0) {
+        exportData.clips = clipsFile.clips;
+      }
+
+      if (!themesMatch(options.theme, defaultOptions.theme)) {
+        exportData.theme = normalizeTheme(options.theme, defaultOptions.theme);
+      }
+
+      if (options.customThemes && options.customThemes.length > 0) {
+        exportData.customThemes = normalizeCustomThemes(options.customThemes);
+      }
+
+      if (options.customClipStyles && options.customClipStyles.length > 0) {
+        exportData.customClipStyles = normalizeCustomClipStyles(options.customClipStyles);
+      }
+
+      return exportData;
+    }
+
     function importDataFile() {
       var input = document.getElementById("optionImportFile");
 
@@ -3648,6 +3909,10 @@
         return false;
       }
 
+      if (isClipItExportData(data)) {
+        return importClipItExportData(data);
+      }
+
       if (isClipsImportData(data)) {
         return importClipsData(data);
       }
@@ -3656,8 +3921,64 @@
         return importOptionsData(data);
       }
 
-      alert(APP_NAME + " could not import " + getFileLabel(filePath) + ". Select a Clip-IT clips.json or options.json file.");
+      alert(APP_NAME + " could not import " + getFileLabel(filePath) + ". Select a Clip-IT export, clips.json, or options.json file.");
       return false;
+    }
+
+    function isClipItExportData(data) {
+      var hasData = false;
+
+      if (!isObjectValue(data) || data.schemaVersion != 1 || data.exportType != APP_NAME) {
+        return false;
+      }
+
+      if (typeof data.window != "undefined") {
+        if (!isValidExportWindowSchema(data.window)) {
+          return false;
+        }
+
+        hasData = true;
+      }
+
+      if (typeof data.theme != "undefined") {
+        if (!isValidThemeSchema(data.theme)) {
+          return false;
+        }
+
+        hasData = true;
+      }
+
+      if (typeof data.customThemes != "undefined") {
+        if (!isArray(data.customThemes) || !isValidCustomThemesSchema(data.customThemes)) {
+          return false;
+        }
+
+        hasData = true;
+      }
+
+      if (typeof data.customClipStyles != "undefined") {
+        if (!isArray(data.customClipStyles) || !isValidCustomClipStylesSchema(data.customClipStyles)) {
+          return false;
+        }
+
+        hasData = true;
+      }
+
+      if (typeof data.clips != "undefined") {
+        if (!isArray(data.clips)) {
+          return false;
+        }
+
+        for (var i = 0; i < data.clips.length; i++) {
+          if (!isValidClipSchema(data.clips[i])) {
+            return false;
+          }
+        }
+
+        hasData = true;
+      }
+
+      return hasData;
     }
 
     function isOptionsImportData(data) {
@@ -3678,6 +3999,26 @@
         isIntegerValue(windowData.x) &&
         isIntegerValue(windowData.y) &&
         isBooleanValue(windowData.saveOnClose);
+    }
+
+    function isValidExportWindowSchema(windowData) {
+      return isObjectValue(windowData) &&
+        isIntegerValue(windowData.width, MIN_WINDOW_SIZE) &&
+        isIntegerValue(windowData.height, MIN_WINDOW_SIZE) &&
+        (typeof windowData.saveOnClose == "undefined" || isBooleanValue(windowData.saveOnClose));
+    }
+
+    function normalizeExportWindow(windowData, fallbackWindow) {
+      windowData = windowData || {};
+      fallbackWindow = fallbackWindow || getDefaultOptions().window;
+
+      return {
+        width: normalizeInteger(windowData.width, fallbackWindow.width, MIN_WINDOW_SIZE),
+        height: normalizeInteger(windowData.height, fallbackWindow.height, MIN_WINDOW_SIZE),
+        x: fallbackWindow.x,
+        y: fallbackWindow.y,
+        saveOnClose: normalizeBoolean(windowData.saveOnClose, fallbackWindow.saveOnClose)
+      };
     }
 
     function isValidThemeSchema(theme) {
@@ -3800,6 +4141,82 @@
       return appended;
     }
 
+    function importClipItExportData(data) {
+      var baseOptions = appOptions || getDefaultOptions();
+      var customThemes = baseOptions.customThemes ? baseOptions.customThemes.slice(0) : [];
+      var customClipStyles = baseOptions.customClipStyles ? baseOptions.customClipStyles.slice(0) : [];
+      var themeCount = appendLimitedItems(customThemes, normalizeCustomThemes(data.customThemes), MAX_CUSTOM_THEMES);
+      var clipStyleCount = appendLimitedItems(customClipStyles, normalizeCustomClipStyles(data.customClipStyles), MAX_CUSTOM_CLIP_STYLES);
+      var clipCount = 0;
+      var shouldSaveOptions = themeCount > 0 || clipStyleCount > 0 ||
+        typeof data.theme != "undefined" ||
+        typeof data.window != "undefined";
+      var nextWindow = typeof data.window != "undefined" ? normalizeExportWindow(data.window, baseOptions.window) : baseOptions.window;
+      var nextTheme = typeof data.theme != "undefined" ? normalizeTheme(data.theme, getDefaultOptions().theme) : baseOptions.theme;
+
+      if (typeof data.clips != "undefined" && data.clips.length > 0) {
+        try {
+          clipCount = appendImportedClips(data.clips);
+        } catch (error) {
+          return false;
+        }
+      }
+
+      if (shouldSaveOptions) {
+        var nextOptions = normalizeOptions({
+          window: nextWindow,
+          theme: nextTheme,
+          customThemes: customThemes,
+          customClipStyles: customClipStyles
+        });
+
+        try {
+          writeJsonFile(optionsFilePath, nextOptions);
+        } catch (error) {
+          return false;
+        }
+
+        setAppOptions(nextOptions);
+        applyOptionsToForm();
+        applyTheme();
+
+        if (typeof data.window != "undefined") {
+          applyWindowPlacement(appOptions.window);
+        }
+      }
+
+      renderClips();
+      alert(APP_NAME + " imported " + describeExportImport(clipCount, themeCount, clipStyleCount, data) + ".");
+
+      return false;
+    }
+
+    function describeExportImport(clipCount, themeCount, clipStyleCount, data) {
+      var parts = [];
+
+      if (clipCount > 0) {
+        parts.push(clipCount + " clip item(s)");
+      }
+
+      if (themeCount > 0) {
+        parts.push(themeCount + " custom theme(s)");
+      }
+
+      if (clipStyleCount > 0) {
+        parts.push(clipStyleCount + " custom clip style(s)");
+      }
+
+      if (typeof data.theme != "undefined") {
+        parts.push("theme settings");
+      }
+
+      if (typeof data.window != "undefined") {
+        parts.push("window size");
+      }
+
+      return parts.length > 0 ? parts.join(", ") : "the export data";
+    }
+
     function importClipsData(data) {
       var importedFile = normalizeClipsFile(data);
 
@@ -3808,6 +4225,22 @@
         return false;
       }
 
+      try {
+        var clipCount = appendImportedClips(importedFile.clips);
+      } catch (error) {
+        return false;
+      }
+
+      renderClips();
+      alert(APP_NAME + " imported " + clipCount + " clip item(s).");
+
+      return false;
+    }
+
+    function appendImportedClips(clips) {
+      var importedFile = normalizeClipsFile({
+        clips: clips
+      });
       var idMap = {};
       var importedClips = [];
       var nextId = getNextClipId();
@@ -3832,16 +4265,8 @@
         candidateClips.push(importedClips[k]);
       }
 
-      try {
-        saveClips(candidateClips);
-      } catch (error) {
-        return false;
-      }
-
-      renderClips();
-      alert(APP_NAME + " imported " + importedClips.length + " clip item(s).");
-
-      return false;
+      saveClips(candidateClips);
+      return importedClips.length;
     }
 
     function editOptions() {
@@ -3935,8 +4360,11 @@
         if (copied === false) {
           throw new Error("The clipboard rejected the text.");
         }
+
+        return true;
       } catch (error) {
         alert(APP_NAME + " could not copy this clip to the clipboard.\r\n\r\n" + getErrorMessage(error));
+        return false;
       }
     }
   </SCRIPT>
@@ -4080,6 +4508,8 @@
                 title="Data Folder" onclick="return openDataFolder()">
               <input type="button" class="button optionsDataButton" id="optionImport" value="Import"
                 title="Import clips or options JSON" onclick="return importDataFile()">
+              <input type="button" class="button optionsDataButton" id="optionExport" value="Export All"
+                title="Export clips and custom settings to JSON" onclick="return exportAllData()">
               <input type="file" id="optionImportFile" accept=".json,application/json" style="display: none;"
                 onchange="return importSelectedDataFile()">
             </div>

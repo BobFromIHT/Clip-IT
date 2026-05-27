@@ -4,7 +4,7 @@
   <HEAD>
  
     <TITLE>Clip-IT</TITLE>
-    <HTA:APPLICATION ID="CIT" APPLICATIONNAME="Clip-IT" VERSION="2.0.0" BORDER="normal" BORDERSTYLE="sunken"
+    <HTA:APPLICATION ID="CIT" APPLICATIONNAME="Clip-IT" VERSION="2.0.1" BORDER="normal" BORDERSTYLE="sunken"
       CAPTION="yes" icon="write.exe" CONTEXTMENU="no" MAXIMIZEBUTTON="no" MINIMIZEBUTTON="no" SHOWINTASKBAR="yes"
       SINGLEINSTANCE="yes" SYSMENU="yes" navigable="yes" windowstate="normal" />
     <meta http-equiv="x-ua-compatible" content="ie=11">
@@ -15,8 +15,6 @@
       var APP_NAME = "Clip-IT";
       var APP_VERSION = "2.0.1";
       var APP_FOLDER_NAME = "Clip-IT";
-      var OPTIONS_FILE_NAME = "options.json";
-      var CLIPS_FILE_NAME = "clips.json";
       var DEFAULT_WINDOW_WIDTH = 300;
       var DEFAULT_WINDOW_HEIGHT = 650;
       var DEFAULT_WINDOW_X = 100;
@@ -28,6 +26,7 @@
       var MAX_CUSTOM_CLIP_STYLE_NAME_LENGTH = 28;
       var WINDOW_STATE_TRACKING_INTERVAL_MS = 1000;
       var WHEEL_LOCK_TIMEOUT_MS = 900;
+      var CLIP_STATE_SAVE_DELAY_MS = 400;
       var HIDDEN_SCROLL_RIGHT_OFFSET = "-16px";
       var CLIP_DEFAULT_TEXT_COLOR = "#ff0000";
       var CLIP_DEFAULT_BACKGROUND_COLOR = "#000000";
@@ -35,23 +34,23 @@
       var SEARCH_HINT_TEXT = "Search...";
       var ITEM_TYPE_CLIP = "clip";
       var ITEM_TYPE_GROUP = "group";
-      var GROUP_NONE_VALUE = "0";
-      var DRAG_CLIP_PREFIX = "clip:";
       var ENTER_KEY_CODE = 13;
       var SHIFT_KEY_CODE = 16;
       var MAX_CHROME_SIZE = 200;
       var MIN_CHROME_OFFSET = -100;
       var MAX_CHROME_OFFSET = 100;
       var MIN_VISIBLE_WINDOW_PIXELS = 48;
-      var appVersion = APP_VERSION;
       var appFolder = shell.ExpandEnvironmentStrings("%APPDATA%") + "\\" + APP_FOLDER_NAME;
-      var optionsFilePath = appFolder + "\\" + OPTIONS_FILE_NAME;
-      var clipsFilePath = appFolder + "\\" + CLIPS_FILE_NAME;
+      var optionsFilePath = appFolder + "\\" + "options.json";
+      var clipsFilePath = appFolder + "\\" + "clips.json";
       var clipArray = [];
       var appOptions = null;
       var saveOnClose = true;
       var activeWheelClipId = null;
       var activeWheelClipTimer = null;
+      var pendingClipsFile = null;
+      var pendingClipsSaveTimer = null;
+      var lastSearchInputValue = null;
       var windowChromeWidth = 0;
       var windowChromeHeight = 0;
       var windowChromeLeft = 0;
@@ -67,21 +66,6 @@
  
         window.offscreenBuffering = true;
  
-        window.pos = {
-          w: function () {
-            return getCurrentWindowWidth();
-          },
-          h: function () {
-            return getCurrentWindowHeight();
-          },
-          x: function () {
-            return getCurrentWindowX();
-          },
-          y: function () {
-            return getCurrentWindowY();
-          }
-        };
- 
         assertJsonSupport();
         ensureStorage();
         loadOptions();
@@ -96,6 +80,7 @@
       });
  
       function handleWindowClose() {
+        flushPendingClipsSave(true);
         saveCurrentWindowState(true);
       }
 
@@ -132,7 +117,6 @@
         scrollbar-face-color: #5a676e;
         scrollbar-arrow-color: #f5f7f8;
         scrollbar-track-color: #c6cdd1;
-        scrollbar-width: none;
         overflow-y: hidden;
         -ms-overflow-style: none;
  
@@ -473,10 +457,6 @@
         margin: 0 4px 1px 0;
       }
 
-      .optionsSwatches input[type="color"].textBox {
-        margin-right: 4px;
-      }
-
       .themePresetList {
         clear: both;
         margin: 2px 0 6px 0;
@@ -603,11 +583,6 @@
         font-size: 12px;
       }
  
-      .formObject {
-        margin: 1px;
- 
-      }
- 
       hr.divider {
         border: 0;
         border-top: 1px solid #6f7b82;
@@ -666,7 +641,7 @@
         text-align: center;
         float: right;
         cursor: pointer;
-        overflow: clip;
+        overflow: hidden;
         box-sizing: border-box;
  
       }
@@ -695,7 +670,7 @@
         text-align: center;
         float: right;
         cursor: pointer;
-        overflow: clip;
+        overflow: hidden;
         box-sizing: border-box;
  
       }
@@ -724,7 +699,7 @@
         width: 100%;
         box-sizing: border-box;
         position: relative;
-        overflow: clip;
+        overflow: hidden;
       }
 
       .clipTitleText {
@@ -809,7 +784,8 @@
         color: inherit;
       }
 
-      #Clipboard2.clipDragActive .clipChild {
+      #Clipboard2.clipDragActive .clipChild,
+      #Clipboard2.clipDragActive .clipUngrouped {
         display: none;
       }
 
@@ -910,8 +886,7 @@
 
       #clipTitle,
       #clipItemType,
-      #clipGroupId,
-      #clipClipboardText {
+      #clipGroupId {
         width: 100%;
       }
 
@@ -931,6 +906,7 @@
       }
 
       #clipClipboardText {
+        width: 100%;
         min-height: 130px;
       }
 
@@ -957,6 +933,10 @@
       if (!fs.FolderExists(appFolder)) {
         fs.CreateFolder(appFolder);
       }
+
+      if (!fs.FolderExists(appFolder)) {
+        throw new Error("The data folder could not be created.");
+      }
     }
 
     function assertJsonSupport() {
@@ -969,7 +949,7 @@
     function getDefaultOptions() {
       return {
         schemaVersion: 1,
-        appVersion: appVersion,
+        appVersion: APP_VERSION,
         window: {
           width: DEFAULT_WINDOW_WIDTH,
           height: DEFAULT_WINDOW_HEIGHT,
@@ -1038,6 +1018,10 @@
         }
 
         fs.MoveFile(tempPath, filePath);
+
+        if (!fs.FileExists(filePath)) {
+          throw new Error("Saved file was not moved into place.");
+        }
       } catch (error) {
         deleteFileIfExists(tempPath);
 
@@ -1115,10 +1099,15 @@
     function readJsonFile(filePath, defaultFactory, normalizer, label) {
       var defaults;
       var normalized;
+      var shouldRewrite = false;
 
       if (!fs.FileExists(filePath)) {
         defaults = defaultFactory();
-        writeJsonFile(filePath, defaults);
+        try {
+          writeJsonFile(filePath, defaults);
+        } catch (createError) {
+        }
+
         return defaults;
       }
 
@@ -1133,6 +1122,7 @@
 
         var parsed = JSON.parse(raw);
         normalized = normalizer(parsed);
+        shouldRewrite = hasJsonNormalizationChanges(parsed, normalized);
       } catch (error) {
         var backupPath = backupCorruptFile(filePath);
         defaults = defaultFactory();
@@ -1164,9 +1154,11 @@
         return defaults;
       }
 
-      try {
-        writeJsonFile(filePath, normalized);
-      } catch (saveError) {
+      if (shouldRewrite) {
+        try {
+          writeJsonFile(filePath, normalized);
+        } catch (saveError) {
+        }
       }
 
       return normalized;
@@ -1178,7 +1170,7 @@
           return "";
         }
 
-        var backupPath = filePath + ".corrupt-" + safeTimestamp() + ".bak";
+        var backupPath = makeBackupFilePath(filePath, "corrupt");
         fs.CopyFile(filePath, backupPath, true);
 
         if (fs.FileExists(backupPath)) {
@@ -1215,6 +1207,10 @@
       return value.length < 2 ? "0" + value : value;
     }
 
+    function makeBackupFilePath(filePath, label) {
+      return filePath + "." + label + "-" + safeTimestamp() + "-" + Math.floor(Math.random() * 1000000) + ".bak";
+    }
+
     function stripBom(text) {
       text = asString(text);
 
@@ -1225,27 +1221,79 @@
       return text;
     }
 
+    function hasJsonNormalizationChanges(source, normalized) {
+      try {
+        return toCanonicalJson(source) != toCanonicalJson(normalized);
+      } catch (error) {
+        return true;
+      }
+    }
+
+    function toCanonicalJson(value) {
+      return JSON.stringify(toCanonicalJsonValue(value));
+    }
+
+    function toCanonicalJsonValue(value) {
+      var result;
+      var keys;
+      var key;
+      var i;
+
+      if (isArray(value)) {
+        result = [];
+
+        for (i = 0; i < value.length; i++) {
+          result.push(toCanonicalJsonValue(value[i]));
+        }
+
+        return result;
+      }
+
+      if (isObjectValue(value)) {
+        result = {};
+        keys = [];
+
+        for (key in value) {
+          if (Object.prototype.hasOwnProperty.call(value, key)) {
+            keys.push(key);
+          }
+        }
+
+        keys.sort();
+
+        for (i = 0; i < keys.length; i++) {
+          result[keys[i]] = toCanonicalJsonValue(value[keys[i]]);
+        }
+
+        return result;
+      }
+
+      return value;
+    }
+
     function normalizeOptions(data) {
       var defaults = getDefaultOptions();
+      var windowData;
+      var themeData;
 
       if (!data || typeof data != "object") {
         throw new Error("Options JSON must be an object.");
       }
 
-      data.window = data.window || {};
-      data.theme = data.theme || {};
+      windowData = data.window || {};
+      themeData = data.theme || {};
 
       return {
         schemaVersion: 1,
-        appVersion: appVersion,
+        appVersion: APP_VERSION,
         window: {
-          width: normalizeInteger(data.window.width, defaults.window.width, MIN_WINDOW_SIZE),
-          height: normalizeInteger(data.window.height, defaults.window.height, MIN_WINDOW_SIZE),
-          x: normalizeInteger(data.window.x, defaults.window.x),
-          y: normalizeInteger(data.window.y, defaults.window.y),
-          saveOnClose: normalizeBoolean(data.window.saveOnClose, defaults.window.saveOnClose)
+          width: normalizeInteger(windowData.width, defaults.window.width, MIN_WINDOW_SIZE),
+          height: normalizeInteger(windowData.height, defaults.window.height, MIN_WINDOW_SIZE),
+          x: normalizeInteger(windowData.x, defaults.window.x),
+          y: normalizeInteger(windowData.y, defaults.window.y),
+          saveOnClose: normalizeBoolean(windowData.saveOnClose, defaults.window.saveOnClose)
         },
-        theme: normalizeTheme(data.theme, defaults.theme),
+        theme: normalizeTheme(themeData, defaults.theme),
         customThemes: normalizeCustomThemes(data.customThemes),
         customClipStyles: normalizeCustomClipStyles(data.customClipStyles)
       };
@@ -1422,17 +1470,6 @@
           }
         },
         {
-          name: "Graphite",
-          theme: {
-            textColor: "#eef3f5",
-            backgroundColor1: "#20282e",
-            backgroundColor2: "#3a464e",
-            textboxTextColor: "#f7fafb",
-            textboxBackgroundColor: "#151c21",
-            textboxHoverColor: "#386f8f"
-          }
-        },
-        {
           name: "Sage",
           theme: {
             textColor: "#18231d",
@@ -1458,8 +1495,8 @@
           name: "High Contrast",
           theme: {
             textColor: "#ffffff",
-            backgroundColor1: "#0a0d0f",
-            backgroundColor2: "#20272c",
+            backgroundColor1: "#20282e",
+            backgroundColor2: "#3a464e",
             textboxTextColor: "#ffffff",
             textboxBackgroundColor: "#000000",
             textboxHoverColor: "#ffd400"
@@ -1571,10 +1608,7 @@
     }
 
     function setElementText(element, text) {
-      while (element.firstChild) {
-        element.removeChild(element.firstChild);
-      }
-
+      clearElement(element);
       element.appendChild(document.createTextNode(text));
     }
 
@@ -1615,6 +1649,7 @@
       return "Clip" +
         (isGroupItem(clip) ? " clipGroup" : "") +
         (isClipItem(clip) && clip.groupId > 0 ? " clipChild" : "") +
+        (isClipItem(clip) && clip.groupId === 0 ? " clipUngrouped" : "") +
         (clip.bold ? " Bold" : "") +
         (clip.italic ? " Italic" : "");
     }
@@ -1663,7 +1698,7 @@
       }
 
       var defaults = getDefaultOptions();
-      appOptions = normalizeOptions({
+      setAppOptions(normalizeOptions({
         window: {
           width: appOptions.window.width,
           height: appOptions.window.height,
@@ -1674,7 +1709,7 @@
         theme: appOptions.theme,
         customThemes: appOptions.customThemes,
         customClipStyles: appOptions.customClipStyles
-      });
+      }));
 
       try {
         writeJsonFileSilently(optionsFilePath, appOptions);
@@ -1763,10 +1798,14 @@
         windowStateTracker = null;
       }
     }
+
+    function setAppOptions(nextOptions) {
+      appOptions = nextOptions;
+      saveOnClose = appOptions.window.saveOnClose;
+    }
  
     function loadOptions() {
-      appOptions = readJsonFile(optionsFilePath, getDefaultOptions, normalizeOptions, "options.json");
-      saveOnClose = appOptions.window.saveOnClose;
+      setAppOptions(readJsonFile(optionsFilePath, getDefaultOptions, normalizeOptions, "options.json"));
       resetOffscreenWindowPlacement();
 
       applyOptionsToForm();
@@ -1853,7 +1892,6 @@
       var name = document.createElement("span");
 
       button.type = "button";
-      button.setAttribute("type", "button");
       button.className = "button themePresetButton" + (themesMatch(theme, appOptions ? appOptions.theme : null) ? " themePresetButtonSelected" : "");
       button.title = "Apply " + themePreset.name + (isCustom ? " custom theme" : " theme");
       button.onclick = function () {
@@ -1930,7 +1968,6 @@
       var style = normalizeClipStyle(stylePreset.style || stylePreset, getDefaultClipStyle());
 
       button.type = "button";
-      button.setAttribute("type", "button");
       button.className = "button clipStylePresetButton" + (clipStylesMatch(style, getClipStyleFromForm()) ? " clipStylePresetButtonSelected" : "");
       button.title = "Apply " + stylePreset.name + " style; right-click to remove";
       button.onclick = function () {
@@ -2009,9 +2046,13 @@
         customClipStyles: normalizeCustomClipStyles(customClipStyles)
       });
 
-      writeJsonFile(optionsFilePath, nextOptions);
-      appOptions = nextOptions;
-      saveOnClose = appOptions.window.saveOnClose;
+      try {
+        writeJsonFile(optionsFilePath, nextOptions);
+      } catch (error) {
+        return false;
+      }
+
+      setAppOptions(nextOptions);
       renderClipStyleButtons();
 
       return false;
@@ -2044,8 +2085,7 @@
         return false;
       }
 
-      appOptions = nextOptions;
-      saveOnClose = appOptions.window.saveOnClose;
+      setAppOptions(nextOptions);
       renderClipStyleButtons();
 
       return false;
@@ -2075,6 +2115,10 @@
         return false;
       }
 
+      if (name.length > MAX_CUSTOM_THEME_NAME_LENGTH) {
+        name = name.substring(0, MAX_CUSTOM_THEME_NAME_LENGTH);
+      }
+
       var baseOptions = appOptions || getDefaultOptions();
       var selectedTheme = getThemeFromForm();
       var customThemes = baseOptions.customThemes ? baseOptions.customThemes.slice(0) : [];
@@ -2097,6 +2141,10 @@
       }
 
       if (!replaced) {
+        while (customThemes.length >= MAX_CUSTOM_THEMES) {
+          customThemes.shift();
+        }
+
         customThemes.push({
           name: name,
           theme: selectedTheme
@@ -2110,9 +2158,13 @@
         customClipStyles: baseOptions.customClipStyles
       });
 
-      writeJsonFile(optionsFilePath, nextOptions);
-      appOptions = nextOptions;
-      saveOnClose = appOptions.window.saveOnClose;
+      try {
+        writeJsonFile(optionsFilePath, nextOptions);
+      } catch (error) {
+        return false;
+      }
+
+      setAppOptions(nextOptions);
       setThemeFormValues(appOptions.theme);
       renderThemeButtons();
       applyTheme();
@@ -2147,8 +2199,7 @@
         return false;
       }
 
-      appOptions = nextOptions;
-      saveOnClose = appOptions.window.saveOnClose;
+      setAppOptions(nextOptions);
       renderThemeButtons();
 
       return false;
@@ -2318,7 +2369,7 @@
           writeJsonFile(optionsFilePath, nextOptions);
         }
 
-        appOptions = nextOptions;
+        setAppOptions(nextOptions);
 
         if (!isClosing) {
           applyOptionsToForm();
@@ -2333,11 +2384,15 @@
     }
 
     function showClipList() {
-      document.getElementById("Clipbox").style.display = "block";
-      document.getElementById("Header").style.display = "block";
-      document.getElementById("Form").style.display = "none";
-      document.getElementById("Options").style.display = "none";
+      showMainView("list");
       document.getElementById("Clipboard2").style.right = HIDDEN_SCROLL_RIGHT_OFFSET;
+    }
+
+    function showMainView(viewName) {
+      document.getElementById("Clipbox").style.display = viewName == "list" ? "block" : "none";
+      document.getElementById("Header").style.display = viewName == "list" ? "block" : "none";
+      document.getElementById("Form").style.display = viewName == "form" ? "block" : "none";
+      document.getElementById("Options").style.display = viewName == "options" ? "block" : "none";
     }
 
     function resetClipForm() {
@@ -2377,7 +2432,7 @@
       }
 
       clearElement(groupSelect);
-      appendGroupOption(groupSelect, GROUP_NONE_VALUE, "Ungrouped", selectedGroupId == 0);
+      appendGroupOption(groupSelect, "0", "Ungrouped", selectedGroupId == 0);
 
       for (var i = 0; i < clipArray.length; i++) {
         var item = clipArray[i];
@@ -2566,6 +2621,11 @@
       var clipElement = document.getElementById("Clipbox");
       var normalizedSearch = getNormalizedSearchText(filterText);
       var searchActive = normalizedSearch != "";
+      var childrenByGroupId = buildGroupChildrenMap();
+
+      if (typeof filterText == "undefined") {
+        lastSearchInputValue = null;
+      }
 
       clearElement(clipElement);
 
@@ -2573,7 +2633,7 @@
         var item = clipArray[i];
 
         if (isGroupItem(item)) {
-          renderGroupItem(clipElement, item, i, normalizedSearch, searchActive);
+          renderGroupItem(clipElement, item, i, normalizedSearch, searchActive, childrenByGroupId);
         } else if (isClipItem(item) && item.groupId === 0 && (!searchActive || clipMatchesSearch(item, normalizedSearch))) {
           clipElement.appendChild(createClipElement(item, i, 0));
         }
@@ -2583,8 +2643,8 @@
       updateGroupToggleAllButton();
     }
 
-    function renderGroupItem(parent, group, groupEntry, normalizedSearch, searchActive) {
-      var children = getGroupChildren(group.id);
+    function renderGroupItem(parent, group, groupEntry, normalizedSearch, searchActive, childrenByGroupId) {
+      var children = childrenByGroupId[group.id] || [];
       var matchingChildren = [];
       var groupMatches = searchActive && groupMatchesSearch(group, normalizedSearch);
       var showChildren = !searchActive ? group.expanded : groupMatches;
@@ -2648,6 +2708,25 @@
       return children;
     }
 
+    function buildGroupChildrenMap() {
+      var childrenByGroupId = {};
+
+      for (var i = 0; i < clipArray.length; i++) {
+        if (isClipItem(clipArray[i]) && clipArray[i].groupId > 0) {
+          if (!childrenByGroupId[clipArray[i].groupId]) {
+            childrenByGroupId[clipArray[i].groupId] = [];
+          }
+
+          childrenByGroupId[clipArray[i].groupId].push({
+            item: clipArray[i],
+            entry: i
+          });
+        }
+      }
+
+      return childrenByGroupId;
+    }
+
     function createUngroupDropZone() {
       var dropZone = document.createElement("div");
       dropZone.className = "clipUngroupDropZone";
@@ -2670,12 +2749,12 @@
       candidateClips[entry].expanded = !candidateClips[entry].expanded;
 
       try {
-        saveClips(candidateClips);
+        saveClipsDeferred(candidateClips);
       } catch (error) {
         return false;
       }
 
-      renderClips(document.getElementById("searchBar").value);
+      renderClips(getSearchInputValue());
       return false;
     }
 
@@ -2708,7 +2787,7 @@
       }
 
       try {
-        saveClips(candidateClips);
+        saveClipsDeferred(candidateClips);
       } catch (error) {
         return false;
       }
@@ -2906,99 +2985,12 @@
       }
     }
 
-    function getDraggedClipId(event) {
-      var value = "";
-
-      if (event && event.dataTransfer) {
-        try {
-          value = event.dataTransfer.getData("Text");
-        } catch (error) {
-          value = "";
-        }
-      }
-
-      if (value.indexOf(DRAG_CLIP_PREFIX) === 0) {
-        return normalizeInteger(value.substring(DRAG_CLIP_PREFIX.length), activeDragClipId || 0, 1);
-      }
-
-      return activeDragClipId || 0;
-    }
-
     function attachGroupDropTarget(element, group) {
       element.dropGroupId = group.id;
-
-      element.ondragover = function () {
-        return allowClipDrop(group.id);
-      };
-
-      element.ondragenter = function () {
-        addClass(element, "clipGroupDropReady");
-        return allowClipDrop(group.id);
-      };
-
-      element.ondragleave = function () {
-        removeClass(element, "clipGroupDropReady");
-        return true;
-      };
-
-      element.ondrop = function () {
-        removeClass(element, "clipGroupDropReady");
-        return dropClipOnGroup(group.id);
-      };
     }
 
     function attachUngroupDropTarget(element) {
       element.dropGroupId = 0;
-
-      element.ondragover = function () {
-        return allowClipDrop(0);
-      };
-
-      element.ondrop = function () {
-        return dropClipOnGroup(0);
-      };
-    }
-
-    function allowClipDrop(groupId) {
-      var event = window.event;
-
-      if (!activeDragClipId) {
-        return true;
-      }
-
-      var entry = findClipEntryById(activeDragClipId);
-
-      if (entry < 0 || !isClipItem(clipArray[entry]) || clipArray[entry].groupId == groupId) {
-        return true;
-      }
-
-      if (event) {
-        event.returnValue = false;
-        event.cancelBubble = true;
-
-        if (event.dataTransfer) {
-          try {
-            event.dataTransfer.dropEffect = "move";
-          } catch (error) {
-          }
-        }
-      }
-
-      return false;
-    }
-
-    function dropClipOnGroup(groupId) {
-      var event = window.event;
-      var clipId = getDraggedClipId(event);
-
-      if (event) {
-        event.returnValue = false;
-        event.cancelBubble = true;
-      }
-
-      assignClipToGroup(clipId, groupId);
-      endClipDrag();
-      return false;
     }
 
     function assignClipToGroup(clipId, groupId) {
@@ -3026,17 +3018,14 @@
         return false;
       }
 
-      renderClips(document.getElementById("searchBar").value);
+      renderClips(getSearchInputValue());
       return true;
     }
  
     function addNewClip(value) {
       var entry = parseInt(value, 10);
 
-      document.getElementById("Clipbox").style.display = "none";
-      document.getElementById("Header").style.display = "none";
-      document.getElementById("Options").style.display = "none";
-      document.getElementById("Form").style.display = "block";
+      showMainView("form");
       resetClipForm();
 
       if (!isNaN(entry) && entry >= 0 && entry < clipArray.length) {
@@ -3075,23 +3064,7 @@
         preview.parentNode.removeChild(preview);
       }
 
-      var itemType = document.getElementById("clipItemType").value;
-      var clip = {
-        itemType: itemType,
-        id: 0,
-        title: trimText(document.getElementById("clipTitle").value) || (itemType == ITEM_TYPE_GROUP ? "Untitled Group" : "Untitled Clip"),
-        textColor: normalizeColor(document.getElementById("clipTextColor").value, CLIP_DEFAULT_TEXT_COLOR),
-        backgroundColor: normalizeColor(document.getElementById("clipBackgroundColor").value, CLIP_DEFAULT_BACKGROUND_COLOR),
-        bold: document.getElementById("clipBold").checked,
-        italic: document.getElementById("clipItalic").checked
-      };
-
-      if (itemType == ITEM_TYPE_GROUP) {
-        clip.expanded = true;
-      } else {
-        clip.groupId = normalizeInteger(document.getElementById("clipGroupId").value, 0, 0);
-        clip.clipboardText = document.getElementById("clipClipboardText").value;
-      }
+      var clip = getClipFromEditorForm(0, null);
 
       var previewBox = createClipElement(clip, -1);
       previewBox.id = "previewTestClip";
@@ -3108,28 +3081,7 @@
       var existingItem = !isNaN(entry) && entry >= 0 && entry < clipArray.length ? clipArray[entry] : null;
       var itemType = document.getElementById("clipItemType").value;
       var itemId = normalizeInteger(document.getElementById("clipID").value, nextClipId, 1);
-      var clip = {
-        itemType: itemType,
-        id: itemId,
-        title: trimText(document.getElementById("clipTitle").value) || (itemType == ITEM_TYPE_GROUP ? "Untitled Group" : "Untitled Clip"),
-        textColor: normalizeColor(document.getElementById("clipTextColor").value, CLIP_DEFAULT_TEXT_COLOR),
-        backgroundColor: normalizeColor(document.getElementById("clipBackgroundColor").value, CLIP_DEFAULT_BACKGROUND_COLOR),
-        bold: document.getElementById("clipBold").checked,
-        italic: document.getElementById("clipItalic").checked
-      };
-
-      if (itemType == ITEM_TYPE_GROUP) {
-        clip.groupId = 0;
-        clip.expanded = existingItem && isGroupItem(existingItem) ? existingItem.expanded : true;
-      } else {
-        clip.groupId = normalizeInteger(document.getElementById("clipGroupId").value, 0, 0);
-
-        if (clip.groupId == clip.id) {
-          clip.groupId = 0;
-        }
-
-        clip.clipboardText = document.getElementById("clipClipboardText").value;
-      }
+      var clip = getClipFromEditorForm(itemId, existingItem);
 
       if (!isNaN(entry) && entry >= 0 && entry < clipArray.length) {
         candidateClips[entry] = clip;
@@ -3152,6 +3104,33 @@
       renderClips();
 
       return false;
+    }
+
+    function getClipFromEditorForm(itemId, existingItem) {
+      var itemType = document.getElementById("clipItemType").value;
+      var clip = {
+        itemType: itemType,
+        id: itemId,
+        title: trimText(document.getElementById("clipTitle").value) || (itemType == ITEM_TYPE_GROUP ? "Untitled Group" : "Untitled Clip"),
+        textColor: normalizeColor(document.getElementById("clipTextColor").value, CLIP_DEFAULT_TEXT_COLOR),
+        backgroundColor: normalizeColor(document.getElementById("clipBackgroundColor").value, CLIP_DEFAULT_BACKGROUND_COLOR),
+        bold: document.getElementById("clipBold").checked,
+        italic: document.getElementById("clipItalic").checked
+      };
+
+      if (itemType == ITEM_TYPE_GROUP) {
+        clip.expanded = existingItem && isGroupItem(existingItem) ? existingItem.expanded : true;
+        return clip;
+      }
+
+      clip.groupId = normalizeInteger(document.getElementById("clipGroupId").value, 0, 0);
+
+      if (clip.groupId == clip.id) {
+        clip.groupId = 0;
+      }
+
+      clip.clipboardText = document.getElementById("clipClipboardText").value;
+      return clip;
     }
 
     function ungroupChildrenInPlace(items, groupId) {
@@ -3231,13 +3210,79 @@
     }
 
     function saveClips(clips) {
-      var clipsFile = normalizeClipsFile({
-        clips: clips
-      });
+      var clipsFile = makeClipsFile(clips);
+      var pendingBeforeSave = pendingClipsFile;
 
-      writeJsonFile(clipsFilePath, clipsFile);
+      clearPendingClipsSaveTimer();
+
+      try {
+        writeJsonFile(clipsFilePath, clipsFile);
+      } catch (error) {
+        if (pendingBeforeSave) {
+          pendingClipsFile = pendingBeforeSave;
+          schedulePendingClipsSave();
+        }
+
+        throw error;
+      }
+
+      pendingClipsFile = null;
       clipArray = clipsFile.clips;
       return true;
+    }
+
+    function saveClipsDeferred(clips) {
+      pendingClipsFile = makeClipsFile(clips);
+      clipArray = pendingClipsFile.clips;
+      schedulePendingClipsSave();
+      return true;
+    }
+
+    function schedulePendingClipsSave() {
+      clearPendingClipsSaveTimer();
+
+      pendingClipsSaveTimer = window.setTimeout(function () {
+        flushPendingClipsSave(false);
+      }, CLIP_STATE_SAVE_DELAY_MS);
+    }
+
+    function flushPendingClipsSave(silent) {
+      var clipsFile;
+
+      clearPendingClipsSaveTimer();
+
+      if (!pendingClipsFile) {
+        return true;
+      }
+
+      clipsFile = pendingClipsFile;
+
+      try {
+        if (silent) {
+          writeJsonFileSilently(clipsFilePath, clipsFile);
+        } else {
+          writeJsonFile(clipsFilePath, clipsFile);
+        }
+
+        pendingClipsFile = null;
+        return true;
+      } catch (error) {
+        pendingClipsFile = clipsFile;
+        return false;
+      }
+    }
+
+    function clearPendingClipsSaveTimer() {
+      if (pendingClipsSaveTimer) {
+        window.clearTimeout(pendingClipsSaveTimer);
+        pendingClipsSaveTimer = null;
+      }
+    }
+
+    function makeClipsFile(clips) {
+      return normalizeClipsFile({
+        clips: clips
+      });
     }
 
     function getNextClipId() {
@@ -3260,6 +3305,11 @@
         event.returnValue = false;
       }
 
+      if (searchValue == lastSearchInputValue) {
+        return !(event && event.keyCode == ENTER_KEY_CODE);
+      }
+
+      lastSearchInputValue = searchValue;
       document.getElementById("Clipboard2").style.right = HIDDEN_SCROLL_RIGHT_OFFSET;
       renderClips(searchValue);
 
@@ -3286,6 +3336,7 @@
 
       if (searchBar && trimText(searchBar.value) == "") {
         searchBar.value = SEARCH_HINT_TEXT;
+        lastSearchInputValue = searchBar.value;
         renderClips("");
       }
 
@@ -3442,7 +3493,11 @@
 
     function saveMovedClips(candidateClips, clipId, beforeTop, keepVisualPosition) {
       try {
-        saveClips(candidateClips);
+        if (keepVisualPosition) {
+          saveClipsDeferred(candidateClips);
+        } else {
+          saveClips(candidateClips);
+        }
       } catch (error) {
         return false;
       }
@@ -3726,8 +3781,7 @@
         return false;
       }
 
-      appOptions = nextOptions;
-      saveOnClose = appOptions.window.saveOnClose;
+      setAppOptions(nextOptions);
       applyOptionsToForm();
       applyTheme();
       alert(APP_NAME + " imported " + themeCount + " custom theme(s) and " + clipStyleCount + " clip style(s).");
@@ -3791,20 +3845,22 @@
     }
 
     function editOptions() {
-      document.getElementById("Clipbox").style.display = "none";
-      document.getElementById("Header").style.display = "none";
-      document.getElementById("Form").style.display = "none";
-      document.getElementById("Options").style.display = "block";
+      showMainView("options");
 
       applyOptionsToForm();
-      document.getElementById("optionWidth").value = window.pos.w();
-      document.getElementById("optionHeight").value = window.pos.h();
-      document.getElementById("optionPosition").value = window.pos.x() + "," + window.pos.y();
+      document.getElementById("optionWidth").value = getCurrentWindowWidth();
+      document.getElementById("optionHeight").value = getCurrentWindowHeight();
+      document.getElementById("optionPosition").value = getCurrentWindowX() + "," + getCurrentWindowY();
 
       return false;
     }
  
     function saveOptions() {
+      saveOptionsFromForm();
+      return false;
+    }
+
+    function saveOptionsFromForm() {
       var defaults = getDefaultOptions();
       var fallbackWindow = appOptions ? appOptions.window : defaults.window;
       var position = parsePosition(document.getElementById("optionPosition").value, fallbackWindow);
@@ -3822,18 +3878,32 @@
         customClipStyles: appOptions ? appOptions.customClipStyles : []
       });
 
-      writeJsonFile(optionsFilePath, nextOptions);
-      appOptions = nextOptions;
-      saveOnClose = appOptions.window.saveOnClose;
+      try {
+        writeJsonFile(optionsFilePath, nextOptions);
+      } catch (error) {
+        return false;
+      }
+
+      setAppOptions(nextOptions);
       applyOptionsToForm();
       applyTheme();
       applyWindowPlacement(appOptions.window);
 
-      return false;
+      return true;
     }
 
     function closeOptions() {
-      saveOptions();
+      if (!saveOptionsFromForm()) {
+        return false;
+      }
+
+      showClipList();
+      renderClips();
+
+      return false;
+    }
+
+    function closeClipEditor() {
       showClipList();
       renderClips();
 
@@ -4027,7 +4097,7 @@
             <div class="clipEditorHeader">
               <span id="clipEditorTitle" class="clipEditorTitle">New Clip</span>
               <button type="button" id="clipCancel" class="button clipEditorButton clipEditorBackButton"
-                onclick="showClipList(); renderClips();">Back</button>
+                onclick="return closeClipEditor()">Back</button>
             </div>
  
             <input type="text" id="clipID" style="display: none;" value="">
